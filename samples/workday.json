@@ -1,0 +1,10 @@
+{
+  "piece_id": "elm-panel",
+  "design": {
+    "design_id": "elm-courtyard",
+    "width": 2,
+    "height": 2,
+    "layers": ["base", "finish"],
+    "colors": ["blue", "yellow"]
+  }
+}
