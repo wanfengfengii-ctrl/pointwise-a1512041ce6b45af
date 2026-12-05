@@ -1,3 +1,4 @@
+from mural.cue.logic import activate_installed_cue
 from mural.receiving.checkin import check_installation_request
 from mural.receiving.installation_history import InstallationReceipt, find_installation_receipt, store_installation
 from mural.receiving.mounts import attach_confirmed_proof, install_working_surface
@@ -22,6 +23,7 @@ def install_dispatch(conn, bench, requested_bench, body):
         package = check_installation_request(conn, bench, requested_bench, body['dispatch'], slot)
         surface = install_working_surface(conn, bench, package)
         attach_confirmed_proof(conn, package)
+        activate_installed_cue(conn, bench, package)
         receipt = InstallationReceipt(
             issue_id(bench), request_id, package.dispatch_id, package.piece_id, bench, slot,
             package.source_version, surface.version,

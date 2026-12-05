@@ -1,5 +1,6 @@
 from dataclasses import asdict, dataclass
 
+from mural.cue.logic import CueAttachment, read_cue_attachment
 from mural.design.grid import require_cell
 from mural.design.imports import DESIGN_FIELDS, parse_design_submission
 from mural.design.palette import require_color
@@ -21,11 +22,12 @@ class DispatchPackage:
     design: DesignRevision
     marks: tuple[PaintMark, ...]
     confirmed_proof: ProofRecord
+    cue: CueAttachment | None = None
 
 
 def encode_dispatch_package(package):
     marks = sorted(package.marks, key=lambda mark: (mark.y, mark.x, mark.layer))
-    return {
+    encoded = {
         'format': 1,
         'dispatch_id': package.dispatch_id,
         'piece_id': package.piece_id,
@@ -36,6 +38,9 @@ def encode_dispatch_package(package):
         'marks': [asdict(mark) for mark in marks],
         'confirmed_proof': package.confirmed_proof.as_dict(),
     }
+    if package.cue is not None:
+        encoded['cue'] = package.cue.as_dict()
+    return encoded
 
 
 def _read_marks(raw, design, piece_id, bench):
@@ -105,7 +110,7 @@ def _decode(body):
     require_fields(body, (
         'format', 'dispatch_id', 'piece_id', 'source_bench', 'destination_bench',
         'source_version', 'design', 'marks', 'confirmed_proof',
-    ))
+    ), optional=('cue',))
     if type(body['format']) is not int or body['format'] != 1:
         raise Problem(409, 'dispatch_format', 'Unknown dispatch format.')
     piece_id = require_id(body['piece_id'], 'piece_id')
@@ -116,9 +121,10 @@ def _decode(body):
     raw_design = require_fields(body['design'], (*DESIGN_FIELDS, 'revision_id'))
     revision_id = require_issue_id(raw_design['revision_id'], source, 'revision_id')
     design = DesignRevision(revision_id, *parse_design_submission({key: raw_design[key] for key in DESIGN_FIELDS}))
+    cue = read_cue_attachment(body.get('cue'), design)
     marks = _read_marks(body['marks'], design, piece_id, source)
     proof = _read_confirmed_proof(body['confirmed_proof'], design, piece_id, source, version, marks)
-    return DispatchPackage(dispatch_id, piece_id, source, destination, version, design, marks, proof)
+    return DispatchPackage(dispatch_id, piece_id, source, destination, version, design, marks, proof, cue)
 
 
 def decode_dispatch_package(body):

@@ -6,10 +6,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from mural.cue.store import initialize_cue_store
+from mural.cue.transfer import initiate_cue_transfer, read_cue_transfer, receive_peer_handover
 from mural.design.imports import submit_design
 from mural.design.revisions import initialize_design_store, read_design_revision
 from mural.dispatch.history import initialize_dispatch_store, read_dispatch
-from mural.dispatch.release import release_piece
+from mural.dispatch.release import release_piece, release_response
 from mural.proof.readback import get_proof
 from mural.proof.records import initialize_proof_store
 from mural.proof.signing import sign_proof
@@ -42,7 +44,7 @@ def prepare_database(path, bench):
         for initialize in (
             initialize_design_store, initialize_surface_store, initialize_stroke_receipts,
             initialize_proof_store, initialize_dispatch_store, initialize_installation_store,
-            initialize_rejection_store,
+            initialize_rejection_store, initialize_cue_store,
         ):
             initialize(conn)
 
@@ -60,7 +62,7 @@ def open_piece_database(path, piece_id, revision_id):
         return open_source_piece(conn, piece_id, revision_id).as_dict()
 
 
-def _post(conn, bench, path, body):
+def _post(conn, bench, path, body, peer_url=None):
     match path:
         case ('designs',):
             return 201, submit_design(conn, bench, body).as_dict()
@@ -71,9 +73,13 @@ def _post(conn, bench, path, body):
         case ('pieces', piece_id, 'proofs'):
             return 201, sign_proof(conn, bench, require_id(piece_id, 'piece_id'), body).as_dict()
         case ('dispatches',):
-            return 201, release_piece(conn, bench, body).as_dict()
+            return 201, release_response(release_piece(conn, bench, body))
         case ('benches', requested, 'installations'):
             return install_dispatch(conn, bench, require_id(requested, 'bench'), body)
+        case ('cue-transfers',):
+            return initiate_cue_transfer(conn, bench, body, peer_url)
+        case ('cue-peer', 'handovers'):
+            return receive_peer_handover(conn, bench, body)
         case _:
             raise Problem(404, 'unknown_route', 'No such HTTP resource.')
 
@@ -87,7 +93,9 @@ def _get(conn, bench, path):
         case ('proofs', proof_id):
             return get_proof(conn, proof_id).as_dict()
         case ('dispatches', dispatch_id):
-            return read_dispatch(conn, dispatch_id).as_dict()
+            return release_response(read_dispatch(conn, dispatch_id))
+        case ('cue-transfers', request_id):
+            return read_cue_transfer(conn, bench, request_id)
         case ('benches', requested, 'installations', dispatch_id):
             if requested != bench:
                 raise Problem(409, 'wrong_bench', 'The lookup was sent to a different bench.')
@@ -150,8 +158,9 @@ def _make_handler(db, bench):
                 except ValueError as error:
                     raise Problem(422, 'invalid_path', 'Invalid URL path.') from error
                 body = self._body() if write else None
+                peer_url = getattr(self.server, 'peer_url', None)
                 with transaction(db, write=write) as conn:
-                    status, result = _post(conn, bench, path, body) if write else (200, _get(conn, bench, path))
+                    status, result = _post(conn, bench, path, body, peer_url) if write else (200, _get(conn, bench, path))
             except Problem as error:
                 status, result = error.status, error.body()
             except Exception:
@@ -170,9 +179,11 @@ def _make_handler(db, bench):
     return Handler
 
 
-def create_server(db, bench, port=0):
+def create_server(db, bench, port=0, peer_url=None):
     prepare_database(db, bench)
-    return ThreadingHTTPServer(('127.0.0.1', port), _make_handler(db, bench))
+    server = ThreadingHTTPServer(('127.0.0.1', port), _make_handler(db, bench))
+    server.peer_url = peer_url
+    return server
 
 
 def main(argv=None):
@@ -188,6 +199,7 @@ def main(argv=None):
     serve.add_argument('--db', required=True, type=Path)
     serve.add_argument('--bench', required=True, choices=(SOURCE_BENCH, DESTINATION_BENCH))
     serve.add_argument('--port', type=int, default=0)
+    serve.add_argument('--peer-url', default=None, help='Base URL of the paired bench for cue handovers.')
     args = parser.parse_args(argv)
 
     try:
@@ -196,7 +208,7 @@ def main(argv=None):
         elif args.command == 'open-piece':
             print(dump_json(open_piece_database(args.db, args.piece, args.design_revision)))
         else:
-            with create_server(args.db, args.bench, args.port) as server:
+            with create_server(args.db, args.bench, args.port, peer_url=args.peer_url) as server:
                 host, port = server.server_address
                 print(dump_json({'bench': args.bench, 'url': f'http://{host}:{port}'}), flush=True)
                 try:

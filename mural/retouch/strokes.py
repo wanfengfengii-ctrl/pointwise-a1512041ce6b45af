@@ -1,3 +1,4 @@
+from mural.cue.logic import enforce_cue_stroke
 from mural.design.grid import require_cell
 from mural.design.palette import require_color
 from mural.design.revisions import read_design_revision, require_layer
@@ -33,11 +34,14 @@ def apply_stroke(conn, bench, body):
     layer = require_layer(design, request['layer'])
     if request['action'] == 'paint':
         color = require_color(design.palette, request['color'])
-        mark = create_mark(surface.piece_id, bench, x, y, layer, color)
     elif request['action'] == 'clear' and request['color'] is None:
-        mark = None
+        color = None
     else:
         raise Problem(422, 'invalid_action', 'Use paint with a color or clear with no color.')
+
+    enforce_cue_stroke(conn, bench, surface, design, x, y, layer, request['action'], color)
+
+    mark = create_mark(surface.piece_id, bench, x, y, layer, color) if request['action'] == 'paint' else None
 
     version, changed = write_surface_change(conn, surface, x, y, layer, mark)
     receipt = StrokeReceipt(

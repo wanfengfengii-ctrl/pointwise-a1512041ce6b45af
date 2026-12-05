@@ -151,4 +151,13 @@ class OrdinaryCueControl(FlowCase):
 
 
 if __name__ == "__main__":
+    # The ordinary release control above stays the baseline workday. The pairing/handover
+    # acceptance suite lives in tests.test_cue_handover (also collected by check_project);
+    # import it here so `python3 -B -m tests.cue_workday` runs the complete cue workday.
+    from tests.test_cue_handover import (
+        CueLostReplyRelayTests,
+        CuePairContractTests,
+        CueWorkdayFlowTests,
+    )
+
     unittest.main()
